@@ -1,0 +1,8 @@
+numpy
+scipy
+matplotlib
+cirq-core>=1.4
+openfermion>=1.6
+pyscf
+openfermionpyscf
+pytest
