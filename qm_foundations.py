@@ -2,18 +2,18 @@
 qm_foundations.py
 
 The quantum mechanics this project rests on, written in the same plain NumPy
-style as the CHEM 550 problem sets (operators as matrices, commutators,
+style as my CHEM 550 coursework (operators as matrices, commutators,
 np.linalg.eigh, variational convergence with basis size).
 
 Nothing here is new physics. It is here so each idea the circuit code relies on
-can be checked on its own, in the way the problem sets check them.
+can be checked on its own, the way we checked them in class.
 
-  1. Spin-1/2 operators built from the alpha and beta vectors (PS2 style).
+  1. Spin-1/2 operators built from the alpha and beta vectors.
      These are the single-qubit Pauli matrices used in the H2 Hamiltonian.
-  2. Commutators (PS3 style). The 8 Pauli strings in the H2 ansatz commute,
+  2. Commutators. The 8 Pauli strings in the H2 ansatz commute,
      which is why the optimization pass can reorder them.
-  3. A Hamiltonian matrix in a particle-in-a-box basis, diagonalized with eigh
-     (PS4 style). The ground state energy converges from above as the basis
+  3. A Hamiltonian matrix in a particle-in-a-box basis, diagonalized with eigh.
+     The ground state energy converges from above as the basis
      grows, which is the same variational principle VQE uses.
 
 Run it with:   python qm_foundations.py
