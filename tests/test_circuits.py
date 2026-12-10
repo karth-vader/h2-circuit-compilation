@@ -20,7 +20,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from h2_setup import get_h2, hamiltonian_matrix, exact_ground_energy_two_electrons
 from circuits import (get_excitation_terms, pauli_rotation, build_circuit,
-                      optimize, cancel_inverse_gates, count_two_qubit_gates)
+                      optimize, cancel_inverse_gates, count_two_qubit_gates,
+                      two_qubit_depth, to_native_cz)
+from run_experiment import find_best_theta
 
 QUBITS = cirq.LineQubit.range(4)
 
@@ -64,16 +66,18 @@ def test_matrix_energy_matches_pyscf():
 # 2. One Pauli rotation block
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("shape", ["chain", "tree"])
 @pytest.mark.parametrize("pauli_string", [
     ((0, "Z"), (1, "Z")),
     ((0, "X"), (2, "X")),
     ((1, "Y"), (3, "Y")),
+    ((0, "X"), (1, "Z"), (3, "Y")),
     ((0, "X"), (1, "Y"), (2, "X"), (3, "Y")),
 ])
-def test_pauli_rotation_is_correct(pauli_string):
-    """The gates for one Pauli term should equal exp(-i phi/2 P)."""
+def test_pauli_rotation_is_correct(pauli_string, shape):
+    """The gates for one Pauli term should equal exp(-i phi/2 P), for both ladder shapes."""
     phi = 0.7
-    circuit = cirq.Circuit(pauli_rotation(pauli_string, phi, QUBITS))
+    circuit = cirq.Circuit(pauli_rotation(pauli_string, phi, QUBITS, shape))
     # add identity gates so the circuit covers all 4 qubits, even if the string does not
     got = cirq.Circuit(cirq.I.on_each(*QUBITS), circuit).unitary(qubit_order=QUBITS)
     want = exact_rotation(pauli_string, phi)
@@ -84,12 +88,16 @@ def test_pauli_rotation_is_correct(pauli_string):
 # 3. The optimization pass
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("theta", [0.0, 0.1, -0.113, 0.9, 2.5])
-def test_optimized_circuit_is_equivalent(theta):
+RANDOM_THETAS = list(np.random.default_rng(0).uniform(-np.pi, np.pi, 10))
+
+
+@pytest.mark.parametrize("shape", ["chain", "tree"])
+@pytest.mark.parametrize("theta", [0.0, 0.1, -0.113, 0.9, 2.5] + RANDOM_THETAS)
+def test_optimized_circuit_is_equivalent(theta, shape):
     """Optimized circuit must have the same unitary as the original."""
     terms = get_excitation_terms()
     original = build_circuit(theta, terms, QUBITS)
-    optimized = optimize(theta, terms, QUBITS)
+    optimized = optimize(theta, terms, QUBITS, shape)
 
     u_original = original.unitary(qubit_order=QUBITS)
     u_optimized = optimized.unitary(qubit_order=QUBITS)
@@ -111,6 +119,63 @@ def test_optimization_reduces_two_qubit_gates():
     original = build_circuit(0.3, terms, QUBITS)
     optimized = optimize(0.3, terms, QUBITS)
     assert count_two_qubit_gates(optimized) < count_two_qubit_gates(original)
+
+
+def test_gate_counts_match_readme():
+    """The numbers quoted in the README: 48 -> 40 CNOTs, and 34 CZs after Cirq."""
+    terms = get_excitation_terms()
+    assert count_two_qubit_gates(build_circuit(0.3, terms, QUBITS)) == 48
+    assert count_two_qubit_gates(optimize(0.3, terms, QUBITS)) == 40
+    assert count_two_qubit_gates(to_native_cz(optimize(0.3, terms, QUBITS))) == 34
+
+
+def test_tree_ladder_is_shallower():
+    """Same number of CNOTs, fewer time steps."""
+    terms = get_excitation_terms()
+    chain = build_circuit(0.3, terms, QUBITS, shape="chain")
+    tree = build_circuit(0.3, terms, QUBITS, shape="tree")
+    assert count_two_qubit_gates(tree) == count_two_qubit_gates(chain)
+    assert two_qubit_depth(tree) < two_qubit_depth(chain)
+
+
+def test_native_cz_circuit_is_equivalent():
+    """After Cirq's CZ optimizer the circuit is unchanged, and the only 2-qubit gate is CZ."""
+    terms = get_excitation_terms()
+    optimized = optimize(-0.113, terms, QUBITS)
+    native = to_native_cz(optimized)
+    for op in native.all_operations():
+        if len(op.qubits) == 2:
+            assert op.gate == cirq.CZ
+    assert cirq.allclose_up_to_global_phase(optimized.unitary(qubit_order=QUBITS),
+                                            native.unitary(qubit_order=QUBITS), atol=1e-6)
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_cancel_on_random_circuits(seed):
+    """Stress test: random circuits made of the gates our ansatz uses.
+
+    Whatever the pass deletes, the unitary has to stay the same. Random
+    circuits contain lots of near-misses (pairs that are almost cancellable
+    but blocked by one gate), which is where a bug would show up.
+    """
+    rng = np.random.default_rng(seed)
+    gates = []
+    for _ in range(40):
+        kind = rng.integers(4)
+        if kind == 0:
+            a, b = rng.choice(4, size=2, replace=False)
+            gates.append(cirq.CNOT(QUBITS[a], QUBITS[b]))
+        elif kind == 1:
+            gates.append(cirq.H(QUBITS[rng.integers(4)]))
+        elif kind == 2:
+            sign = rng.choice([1, -1])
+            gates.append(cirq.rx(sign * np.pi / 2)(QUBITS[rng.integers(4)]))
+        else:
+            gates.append(cirq.rz(rng.uniform(-1, 1))(QUBITS[rng.integers(4)]))
+    original = cirq.Circuit(cirq.I.on_each(*QUBITS), gates)
+    cancelled = cirq.Circuit(cirq.I.on_each(*QUBITS), cancel_inverse_gates(cirq.Circuit(gates)))
+    assert cirq.allclose_up_to_global_phase(original.unitary(qubit_order=QUBITS),
+                                            cancelled.unitary(qubit_order=QUBITS), atol=1e-8)
 
 
 def test_cancel_removes_obvious_pairs():
@@ -149,3 +214,14 @@ def test_ansatz_can_reach_ground_state():
     assert best_energy == pytest.approx(fci_energy, abs=1e-5)
     # variational principle: we should never go below the exact answer
     assert best_energy >= fci_energy - 1e-9
+
+
+def test_best_theta_is_the_small_angle():
+    """theta and theta + pi give the same energy. The scan has to pick the
+    small one every time, or the noisy results change from run to run."""
+    h_qubit, fci_energy = get_h2(0.74)
+    h_matrix = hamiltonian_matrix(h_qubit)
+    theta, energy = find_best_theta(get_excitation_terms(), QUBITS, h_matrix)
+    assert abs(theta) <= np.pi / 2
+    assert theta == pytest.approx(-0.1128, abs=1e-3)
+    assert energy == pytest.approx(fci_energy, abs=1e-8)
