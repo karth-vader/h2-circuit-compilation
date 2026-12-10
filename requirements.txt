@@ -6,3 +6,4 @@ openfermion>=1.6
 pyscf
 openfermionpyscf
 pytest
+scikit-learn
