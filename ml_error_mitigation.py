@@ -1,7 +1,7 @@
 """
 ml_error_mitigation.py
 
-A small machine learning step, in the style of the CHEM 542 regression homework
+A small machine learning step, in the style of the regression work in CHEM 542
 (scikit-learn, polynomial features, train/test split, error metrics).
 
 Question: can a regression model learn to undo the noise?

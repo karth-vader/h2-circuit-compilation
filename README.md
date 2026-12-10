@@ -8,32 +8,30 @@ Everything is plain Python (Cirq, OpenFermion, PySCF, NumPy, scikit-learn) and r
 
 ## How this builds on my coursework
 
-I built this project in December 2026, at the end of autumn quarter, to apply what I learned in two graduate courses, CHEM 550 (Quantum Mechanics) and CHEM 542 (Machine Learning for Materials Science). The problem sets and homeworks in those courses gave me the tools, and this project points them at a new problem: running a chemistry calculation on a quantum circuit. Each piece below is something I first did on a classical computer in those courses, and the code for it is in this repo, written in the same plain NumPy and scikit-learn style.
+I built this project in December 2026, at the end of autumn quarter, to apply what I learned in two graduate courses, CHEM 550 (Quantum Mechanics) and CHEM 542 (Machine Learning for Materials Science). Those courses gave me the tools, and this project points them at a new problem: running a chemistry calculation on a quantum circuit. Each piece below is something I first did on a classical computer in those courses, and the code for it is in this repo, written in the same plain NumPy and scikit-learn style.
 
 **CHEM 550 (Quantum Mechanics, graduate course).** `qm_foundations.py`
-- *Spin operators from alpha and beta (PS2).* The spin-1/2 matrices are built from the alpha and beta vectors as sums of outer products. They are the single-qubit Pauli matrices that the H2 Hamiltonian is written in.
-- *Commutators and shared eigenvectors (PS3).* The eight Pauli terms in the ansatz all commute, and a test checks that with explicit commutators. That is the property that makes reordering them safe in the optimization pass.
-- *Expectation values (PS2).* The energy is <psi|H|psi>, computed as an inner product in the noiseless case and as tr(rho H) when there is noise.
-- *Hamiltonian matrix and variational convergence (PS4).* `box_ground_energy` builds a Hamiltonian matrix for a particle in a box with a barrier, diagonalizes it with `np.linalg.eigh`, and shows the ground state energy only goes down as the basis grows. That is the variational principle, and it is why minimizing over the ansatz angle works. The VQE tests check the energy never falls below the exact value.
-- *Equivalence checks.* The circuit tests use the same `np.allclose` checks as the problem sets.
+- *Spin operators from alpha and beta.* The spin-1/2 matrices are built from the alpha and beta vectors as sums of outer products. They are the single-qubit Pauli matrices that the H2 Hamiltonian is written in.
+- *Commutators and shared eigenvectors.* The eight Pauli terms in the ansatz all commute, and a test checks that with explicit commutators. That is the property that makes reordering them safe in the optimization pass.
+- *Expectation values.* The energy is <psi|H|psi>, computed as an inner product in the noiseless case and as tr(rho H) when there is noise.
+- *Hamiltonian matrix and variational convergence.* `box_ground_energy` builds a Hamiltonian matrix for a particle in a box with a barrier, diagonalizes it with `np.linalg.eigh`, and shows the ground state energy only goes down as the basis grows. That is the variational principle, and it is why minimizing over the ansatz angle works. The VQE tests check the energy never falls below the exact value.
+- *Equivalence checks.* The circuit tests use the same `np.allclose` checks I used in the course.
 
 **CHEM 542 (Machine Learning for Materials Science, graduate course).** `ml_error_mitigation.py`
-- *Regression on molecular data (HW2).* I train a scikit-learn polynomial regression (with scaling and a ridge penalty) to predict the noise-induced error in the energy from bond length, noise level, and the noisy energy.
-- *Train and test split, error metrics (HW2 to HW4).* The model trains on some H2 bond lengths and is tested on three it never saw, scored by mean absolute error against the exact full CI energy.
+- *Regression on molecular data.* I train a scikit-learn polynomial regression (with scaling and a ridge penalty) to predict the noise-induced error in the energy from bond length, noise level, and the noisy energy.
+- *Train and test split, error metrics.* The model trains on some H2 bond lengths and is tested on three it never saw, scored by mean absolute error against the exact full CI energy.
 - *Benchmark against a physics-based reference.* It is compared with zero-noise extrapolation, the standard non-ML approach.
 
 ## What I learned
 
-The last CHEM 550 problem set of the quarter (PS8) is on the linear variational principle: expand a wavefunction in a fixed basis, build the Hamiltonian matrix in that basis, and solve the secular equation det(H - ES) = 0 (with an orthonormal basis this is just diagonalizing H). Its lowest eigenvalue is an upper bound on the true ground state energy, and the bound can only improve as the basis grows. The problem set does this for a quartic oscillator in a harmonic oscillator basis of 5 to 50 functions, and also uses the virial theorem as a check on the result.
+One of the last topics in CHEM 550 was the linear variational principle: expand a wavefunction in a fixed basis, build the Hamiltonian matrix in that basis, and solve the secular equation det(H - ES) = 0 (with an orthonormal basis this is just diagonalizing H). Its lowest eigenvalue is an upper bound on the true ground state energy, and the bound can only improve as the basis grows. In class we applied it to an anharmonic (quartic) oscillator in a harmonic oscillator basis, and used the virial theorem as a check on the result.
 
-Working through it changed how I read this project:
+Learning it changed how I read this project:
 
-- **Two ways to use the same principle.** The linear method varies the coefficients of a basis, so finding the best state is one matrix diagonalization. VQE varies the angle of a circuit, so finding the best state is an optimization over a nonlinear parameter, closer to the single-exponent trial functions in PS8 problem 3. Both are guaranteed to stay above the exact energy, which is why the tests here check that the VQE energy never goes below full CI.
+- **Two ways to use the same principle.** The linear method varies the coefficients of a basis, so finding the best state is one matrix diagonalization. VQE varies the angle of a circuit, so finding the best state is an optimization over a nonlinear parameter (like a trial function with one adjustable exponent). Both are guaranteed to stay above the exact energy, which is why the tests here check that the VQE energy never goes below full CI.
 - **The exact answer in this repo is itself a linear variational calculation.** `exact_ground_energy_two_electrons` builds the 6 x 6 Hamiltonian matrix in the basis of two-electron states and takes its lowest eigenvalue. In the STO-3G basis that is full CI, so it is the reference every circuit is compared against.
-- **The ansatz is the basis.** In PS8 the answer depends on how big the basis is. In VQE it depends on what states the circuit can reach. A circuit that cannot reach the ground state stops above it, no matter how well the angle is tuned. For H2 in this basis one double excitation is enough, which is why a single angle reaches full CI.
-- **Checks matter more than numbers.** The virial theorem in PS8 is a check on whether a result is physical, the same role the unitary-equivalence tests play here for the compiler pass.
-
-These notes cover the concepts only. My PS8 answers are not in this repo.
+- **The ansatz is the basis.** In the linear method the answer depends on how big the basis is. In VQE it depends on what states the circuit can reach. A circuit that cannot reach the ground state stops above it, no matter how well the angle is tuned. For H2 in this basis one double excitation is enough, which is why a single angle reaches full CI.
+- **Checks matter more than numbers.** The virial theorem is a check on whether a result is physical, the same role the unitary-equivalence tests play here for the compiler pass.
 
 ## Machine learning result
 
@@ -145,7 +143,7 @@ CI runs the tests on every push.
 ## Possible extensions
 
 - Extend to LiH, with more qubits and many more excitation terms.
-- Try a small neural network (as in HW3) for the error correction, and test it on a noise model with correlated errors.
+- Try a small neural network (as covered in CHEM 542) for the error correction, and test it on a noise model with correlated errors.
 - Group commuting Pauli terms and diagonalize them together to remove more two-qubit gates.
 - Add idle noise per time step, so the tree ladder's lower depth can be measured.
 - Compile to Infleqtion's global rotation gates and minimize their total pulse area, as in section II.B of the Superstaq paper.
