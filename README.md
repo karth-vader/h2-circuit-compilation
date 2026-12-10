@@ -22,6 +22,19 @@ I built this project in December 2026, at the end of autumn quarter, to apply wh
 - *Train and test split, error metrics (HW2 to HW4).* The model trains on some H2 bond lengths and is tested on three it never saw, scored by mean absolute error against the exact full CI energy.
 - *Benchmark against a physics-based reference.* It is compared with zero-noise extrapolation, the standard non-ML approach.
 
+## What I learned
+
+The last CHEM 550 problem set of the quarter (PS8) is on the linear variational principle: expand a wavefunction in a fixed basis, build the Hamiltonian matrix in that basis, and solve the secular equation det(H - ES) = 0 (with an orthonormal basis this is just diagonalizing H). Its lowest eigenvalue is an upper bound on the true ground state energy, and the bound can only improve as the basis grows. The problem set does this for a quartic oscillator in a harmonic oscillator basis of 5 to 50 functions, and also uses the virial theorem as a check on the result.
+
+Working through it changed how I read this project:
+
+- **Two ways to use the same principle.** The linear method varies the coefficients of a basis, so finding the best state is one matrix diagonalization. VQE varies the angle of a circuit, so finding the best state is an optimization over a nonlinear parameter, closer to the single-exponent trial functions in PS8 problem 3. Both are guaranteed to stay above the exact energy, which is why the tests here check that the VQE energy never goes below full CI.
+- **The exact answer in this repo is itself a linear variational calculation.** `exact_ground_energy_two_electrons` builds the 6 x 6 Hamiltonian matrix in the basis of two-electron states and takes its lowest eigenvalue. In the STO-3G basis that is full CI, so it is the reference every circuit is compared against.
+- **The ansatz is the basis.** In PS8 the answer depends on how big the basis is. In VQE it depends on what states the circuit can reach. A circuit that cannot reach the ground state stops above it, no matter how well the angle is tuned. For H2 in this basis one double excitation is enough, which is why a single angle reaches full CI.
+- **Checks matter more than numbers.** The virial theorem in PS8 is a check on whether a result is physical, the same role the unitary-equivalence tests play here for the compiler pass.
+
+These notes cover the concepts only. My PS8 answers are not in this repo.
+
 ## Machine learning result
 
 Mean absolute energy error on the three held-out bond lengths (0.6, 0.9 and 1.2 Angstrom), averaged over noise levels from 0.0005 to 0.004:
