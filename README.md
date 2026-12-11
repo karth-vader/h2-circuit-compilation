@@ -58,10 +58,10 @@ Energy error (Hartree) with noise after every gate:
 
 | Two-qubit error rate | Original | Cirq only | My pass | My pass + Cirq |
 |---|---|---|---|---|
-| 0.0005 | 0.0249 | 0.0258 | 0.0213 | 0.0197 |
-| 0.0010 | 0.0492 | 0.0509 | 0.0421 | 0.0391 |
-| 0.0020 | 0.0960 | 0.0992 | 0.0824 | 0.0768 |
-| 0.0040 | 0.1828 | 0.1884 | 0.1584 | 0.1480 |
+| 0.0005 | 0.0249 | 0.0257 | 0.0213 | 0.0199 |
+| 0.0010 | 0.0492 | 0.0508 | 0.0421 | 0.0394 |
+| 0.0020 | 0.0960 | 0.0990 | 0.0824 | 0.0773 |
+| 0.0040 | 0.1828 | 0.1881 | 0.1584 | 0.1490 |
 
 Cirq's optimizer on its own actually does slightly worse, because it adds single-qubit gates when it rebuilds the circuit. After my pass has cleaned things up, it helps.
 
@@ -96,15 +96,28 @@ One bug I found along the way: two different angles give the same noiseless ener
 - a small neural network for the error correction, from CHEM 542
 - choosing the angle with noise turned on
 
-## Running it
+## Running it yourself
+
+You need Python 3.11 (newer versions can't install PySCF from a ready-made package yet). From a fresh copy:
 
 ```
+git clone https://github.com/karth-vader/h2-circuit-compilation
+cd h2-circuit-compilation
+python3.11 -m venv venv
+source venv/bin/activate
 pip install -r requirements.txt
-python run_experiment.py        # gate counts and noise sweep (about a minute)
-python ml_error_mitigation.py   # ML correction (about a minute)
-python qm_foundations.py        # the CHEM 550 checks
-pytest
 ```
+
+Then run:
+
+| Command | Time | What you get |
+|---|---|---|
+| `pytest` | ~10 s | 83 tests, all should pass |
+| `python run_experiment.py` | ~1.5 min | prints the gate-count table and the noise table, and saves `results.png` (the plot at the top) and `results.csv` (the raw numbers) |
+| `python ml_error_mitigation.py` | ~1 min | prints the ML correction vs zero-noise extrapolation errors |
+| `python qm_foundations.py` | ~1 s | prints the commutator check and the basis-size convergence table |
+
+The library versions are pinned in `requirements.txt`, so you should get the same numbers as this README. I checked this by cloning the repo into a clean environment and running everything from scratch.
 
 ## Papers I read
 
