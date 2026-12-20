@@ -8,7 +8,7 @@ Everything is plain Python (Cirq, OpenFermion, PySCF, NumPy, scikit-learn) and r
 
 ## Where this came from
 
-I built this in December 2026, at the end of autumn quarter, after taking two graduate courses: CHEM 550 (Quantum Mechanics) and CHEM 542 (Machine Learning for Materials Science). A lot of what I wrote in Python for those classes turned out to apply directly to a quantum chemistry circuit, so I put it together here.
+I built this in December 2026, at the end of autumn quarter, after taking two graduate courses: CHEM 550 (Quantum Mechanics) and CHEM 541 (Machine Learning for Materials Science). A lot of what I wrote in Python for those classes turned out to apply directly to a quantum chemistry circuit, so I put it together here.
 
 **From CHEM 550** (`qm_foundations.py`)
 - Building operators as matrices. The spin-1/2 (Pauli) matrices I built from the alpha and beta spin vectors are exactly what the H2 Hamiltonian is written in.
@@ -16,7 +16,7 @@ I built this in December 2026, at the end of autumn quarter, after taking two gr
 - Expectation values. The energy is just <psi|H|psi>.
 - The variational principle. When you build a Hamiltonian matrix in a bigger and bigger basis, the lowest energy only goes down toward the true answer and never below it. That is what makes "tune the circuit until the energy is lowest" a valid strategy, and the tests check that the circuit's energy never goes below the exact value.
 
-**From CHEM 542** (`ml_error_mitigation.py`)
+**From CHEM 541** (`ml_error_mitigation.py`)
 - Fitting a regression model with scikit-learn, splitting into train and test sets, and scoring with mean absolute error. Here I use it to try to correct the noisy energies.
 - Comparing a model against a non-ML baseline instead of just reporting its score.
 
@@ -93,7 +93,7 @@ One bug I found along the way: two different angles give the same noiseless ener
 
 - LiH
 - adding idle noise so circuit depth matters
-- a small neural network for the error correction, from CHEM 542
+- a small neural network for the error correction, from CHEM 541
 - choosing the angle with noise turned on
 
 ## Running it yourself
@@ -134,5 +134,5 @@ This is a small project built around those ideas, not a reproduction of either p
 | `circuits.py` | builds the circuit, my pass, the tree ladder, CZ compiling |
 | `run_experiment.py` | finds the best angle, counts gates, runs the noise sweep, makes the plot |
 | `qm_foundations.py` | spin matrices, commutators, variational convergence (CHEM 550) |
-| `ml_error_mitigation.py` | the ML correction vs zero-noise extrapolation (CHEM 542) |
+| `ml_error_mitigation.py` | the ML correction vs zero-noise extrapolation (CHEM 541) |
 | `tests/` | the checks |
