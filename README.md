@@ -65,6 +65,32 @@ Energy error (Hartree) with noise after every gate:
 
 Cirq's optimizer on its own actually does slightly worse, because it adds single-qubit gates when it rebuilds the circuit. After my pass has cleaned things up, it helps.
 
+### Charging for idle time, and what it did to the ranking
+
+The table above charges for gates and nothing else. That has a hole in it: a qubit that is waiting is treated as safe, so depth is free. The tree ladder was built to cut depth (40 to 32) at the same gate count, which means the gate-only model cannot see the one thing it does. Its energy error was identical to `sort + cancel` at every noise level, by construction, which is why it had no row in the energy table.
+
+So I rewrote the noise model to walk the circuit moment by moment instead of gate by gate, and to charge each qubit for the time it spends doing nothing. The three quantities it now takes are the ones a real machine's calibration report keeps track of: T1, T2 and readout fidelity. An idle qubit gets amplitude damping with probability 1 - exp(-t/T1) and phase damping with 1 - exp(-t/T2) in every moment it sits out, and every qubit gets a bit flip of 1 - (readout fidelity) before the energy is taken. I took that list of quantities from [Conductor Quantum's write-up of automating calibration at LBNL](https://www.conductorquantum.com/blog/conductor-automates-calibration-of), which describes the morning report their software produces: "coherence, crosstalk, readout fidelity, and gate fidelity across the QPU". The values below are plausible round numbers I picked, not theirs and not any machine's.
+
+Energy error (Hartree) with t/T1 = t/T2 = 0.002 and readout fidelity 0.99:
+
+| Version | 2q gates | 2q depth | Moments | Idle slots | p = 0.0005 | p = 0.0020 | p = 0.0040 |
+|---|---|---|---|---|---|---|---|
+| Original | 48 | 48 | 73 | 122 | 0.1670 | 0.2273 | 0.3008 |
+| My pass (sort + cancel) | 40 | 40 | 65 | 130 | 0.1759 | 0.2270 | 0.2905 |
+| Tree ladder + my pass | 40 | 32 | 57 | 98 | 0.1548 | 0.2099 | 0.2784 |
+| Tree ladder + best order | 36 | 32 | 57 | 110 | 0.1756 | 0.2244 | 0.2853 |
+| My pass, then Cirq's CZ optimizer | 34 | 34 | 69 | 148 | 0.1802 | 0.2279 | 0.2874 |
+
+Two things fell out of this, and the first one is not what I expected.
+
+**My pass is worse than doing nothing, at low gate error.** "Idle slots" counts how many times some qubit sits out a moment. Cancelling gates took the circuit from 122 gates to 90, but only from 73 moments to 65, so the freed-up qubit time became waiting instead of disappearing: idle slots went *up*, from 122 to 130. Charging for that is enough to cancel out the benefit of removing 8 two-qubit gates. The version with the fewest two-qubit gates, my pass followed by Cirq's optimizer at 34, has the most idle slots of all at 148, and comes last. Gate count and idle exposure are two different things to minimise, and this project had only ever measured the first.
+
+**The tree ladder is the only version that cuts both**, 40 gates and 57 moments and 98 idle slots, and it wins at every noise level by 0.012 to 0.023 Hartree over my pass. That difference was exactly zero under the gate-only model.
+
+None of this overturns the gate-count table, which is a statement about gates and is still right. It means the energy numbers answer a narrower question than I thought they did.
+
+To check the rewrite did not change the old behaviour, with idle and readout error switched off it has to reproduce the gate-only numbers. It does: in double precision the two models agree to 7e-16, machine epsilon. `results.csv` is unchanged for the baseline and `sort + cancel` columns and moves by at most 1.3e-6 for the two Cirq columns, which is float32 rounding in the simulator, since repacking the circuit into moments changes the order the floating-point operations happen in.
+
 **ML correction.** I trained a small regression model on noisy energies at different bond lengths and tested it on three bond lengths it never saw. Its error was 0.0008 Hartree, versus 0.0025 for zero-noise extrapolation (the usual non-ML method), and it needs one noisy run instead of five. This is a small test (55 data points, one molecule, smooth simulated noise, and the test points are inside the training range), so I wouldn't read much into it beyond "the idea works here."
 
 ## How I checked it
@@ -75,6 +101,8 @@ The point is fewer gates without changing what the circuit does, so most of the 
 - each block matches the matrix I calculate by hand with NumPy
 - the matrix energy matches PySCF's exact answer
 - the circuit reaches the exact energy and never goes below it
+- the noise model reduces to the old gate-only one when T1 and T2 are infinite and readout fidelity is 1
+- an idle qubit in a superposition loses something, and two circuits with the same gates but different depth score the same under the gate-only model and differently once idling costs
 
 The tests run automatically on GitHub every time I push.
 
@@ -83,7 +111,10 @@ One bug I found along the way: two different angles give the same noiseless ener
 ## Limitations
 
 - Only H2, at one bond length, in a minimal basis. LiH would be the next step.
-- The noise model is simple (random errors after every gate). It doesn't include idle errors, so the tree ladder's shallower depth doesn't show up in the energy.
+- This is a density matrix simulation of 4 qubits on a laptop. I have no device access, so nothing here is a hardware result, including the run that uses T1, T2 and readout fidelity as knobs.
+- The idle model charges every idle qubit the same amount in every moment, and assumes every moment takes the same time. On a real machine a two-qubit gate takes much longer than a single-qubit one, and T1 differs from qubit to qubit.
+- The t/T1, t/T2 and readout fidelity values are plausible round numbers I chose, not measurements. The error curve shows how the versions compare under that model, not what any machine would give.
+- Crosstalk and ZZ coupling are left out. A 4-qubit toy with no device topology has nothing honest to say about them.
 - Cirq's optimizer is a stand-in, not Infleqtion's actual compiler (Superstaq).
 - The angle is chosen without noise and then reused with noise.
 - 34 gates is still far from the best hand-built circuits for this kind of term, so there's a lot of room left.
@@ -92,7 +123,7 @@ One bug I found along the way: two different angles give the same noiseless ener
 ## Next things I'd try
 
 - LiH
-- adding idle noise so circuit depth matters
+- gate times that differ by gate, and a different T1 per qubit, instead of one cost for every idle moment
 - a small neural network for the error correction, from CHEM 541
 - choosing the angle with noise turned on
 

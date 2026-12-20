@@ -22,7 +22,7 @@ from h2_setup import get_h2, hamiltonian_matrix, exact_ground_energy_two_electro
 from circuits import (get_excitation_terms, pauli_rotation, build_circuit,
                       optimize, cancel_inverse_gates, count_two_qubit_gates,
                       two_qubit_depth, to_native_cz)
-from run_experiment import find_best_theta
+from run_experiment import find_best_theta, add_noise
 
 QUBITS = cirq.LineQubit.range(4)
 
@@ -225,3 +225,98 @@ def test_best_theta_is_the_small_angle():
     assert abs(theta) <= np.pi / 2
     assert theta == pytest.approx(-0.1128, abs=1e-3)
     assert energy == pytest.approx(fci_energy, abs=1e-8)
+
+
+# --- the noise model ---------------------------------------------------
+#
+# These check the part of the project that decides what a circuit costs.
+# The important one is the first: with idle and readout error switched off,
+# the new moment-by-moment model has to give back exactly the gate-only
+# numbers the project started with, or every result in the README changes
+# meaning.
+
+def test_noise_model_reduces_to_gate_only_model():
+    """With no idle and no readout error, charge only for gates."""
+    theta, _ = 0.3, None
+    terms = get_excitation_terms()
+    circuit = build_circuit(theta, terms, QUBITS)
+
+    # the gate-only model this project started with, written out by hand
+    p = 0.002
+    old_ops = []
+    for op in circuit.all_operations():
+        old_ops.append(op)
+        if len(op.qubits) == 2:
+            old_ops.append(cirq.depolarize(p, n_qubits=2).on(*op.qubits))
+        else:
+            old_ops.append(cirq.depolarize(p / 10.0).on(*op.qubits))
+    old = cirq.Circuit(old_ops)
+
+    new = add_noise(circuit, p, qubits=QUBITS)
+
+    sim = cirq.DensityMatrixSimulator()
+    rho_old = sim.simulate(old, qubit_order=QUBITS).final_density_matrix
+    rho_new = sim.simulate(new, qubit_order=QUBITS).final_density_matrix
+    assert np.allclose(rho_old, rho_new, atol=1e-6)
+
+
+def test_idle_noise_costs_something():
+    """An idling qubit is not free once T1 and T2 are finite.
+
+    b is put in a superposition and then left alone while a keeps working.
+    It has to be a superposition: |0> is the state amplitude damping decays
+    towards and it has no phase to lose, so an idle qubit sitting in |0>
+    really does cost nothing and would make this test pass for the wrong
+    reason.
+    """
+    a, b = QUBITS[0], QUBITS[1]
+    circuit = cirq.Circuit([cirq.Moment([cirq.X(a), cirq.H(b)]),
+                            cirq.Moment([cirq.X(a)]),
+                            cirq.Moment([cirq.X(a)])])
+
+    sim = cirq.DensityMatrixSimulator()
+    free = add_noise(circuit, 0.0, qubits=[a, b])
+    charged = add_noise(circuit, 0.0, qubits=[a, b], t_over_t1=0.1, t_over_t2=0.1)
+
+    rho_free = sim.simulate(free, qubit_order=[a, b]).final_density_matrix
+    rho_charged = sim.simulate(charged, qubit_order=[a, b]).final_density_matrix
+    assert not np.allclose(rho_free, rho_charged, atol=1e-6)
+
+
+def test_depth_changes_the_energy_only_when_idling_costs():
+    """Two circuits, same gates, different depth.
+
+    This is the whole point of the change. Under a gate-only model the two
+    score the same; once idling costs something they do not.
+    """
+    a, b = QUBITS[0], QUBITS[1]
+    # same two X gates on a, but one circuit spreads them over more moments
+    shallow = cirq.Circuit([cirq.Moment([cirq.X(a), cirq.X(b)])])
+    deep = cirq.Circuit([cirq.Moment([cirq.X(a)]), cirq.Moment([cirq.X(b)])])
+
+    sim = cirq.DensityMatrixSimulator()
+
+    def rho(circuit, **kw):
+        noisy = add_noise(circuit, 0.001, qubits=[a, b], **kw)
+        return sim.simulate(noisy, qubit_order=[a, b]).final_density_matrix
+
+    assert np.allclose(rho(shallow), rho(deep), atol=1e-6)
+    assert not np.allclose(rho(shallow, t_over_t1=0.05),
+                           rho(deep, t_over_t1=0.05), atol=1e-6)
+
+
+def test_readout_error_is_applied_at_the_end():
+    """A bit flip before the energy is taken moves a Z expectation value."""
+    q = QUBITS[0]
+    circuit = cirq.Circuit([cirq.I(q)])
+    z = np.array([[1.0, 0.0], [0.0, -1.0]])
+
+    sim = cirq.DensityMatrixSimulator()
+    clean = sim.simulate(add_noise(circuit, 0.0, qubits=[q]),
+                         qubit_order=[q]).final_density_matrix
+    flipped = sim.simulate(add_noise(circuit, 0.0, qubits=[q], readout_error=0.1),
+                           qubit_order=[q]).final_density_matrix
+
+    # |0> has <Z> = 1; a 10% bit flip should pull it to 1 - 2*0.1 = 0.8
+    assert np.isclose(np.real(np.trace(clean @ z)), 1.0, atol=1e-6)
+    assert np.isclose(np.real(np.trace(flipped @ z)), 0.8, atol=1e-6)

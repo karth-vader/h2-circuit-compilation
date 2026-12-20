@@ -67,26 +67,78 @@ def find_best_theta(terms, qubits, h_matrix):
     return result.x, result.fun
 
 
-def add_noise(circuit, p_two_qubit):
-    """Put a depolarizing noise channel after every gate.
+def add_noise(circuit, p_two_qubit, qubits=None,
+              t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0):
+    """Put noise channels into the circuit.
 
-    Two-qubit gates get error probability p_two_qubit. Single-qubit gates
-    get 10 times less, since they are much cleaner on real hardware.
+    Three kinds, which are the three things a real machine's calibration
+    report keeps track of:
+
+      1. Gate error. A depolarizing channel after every gate. Two-qubit
+         gates get p_two_qubit, single-qubit gates get 10 times less, since
+         they are much cleaner on real hardware.
+
+      2. Idle error. A qubit that is sitting still is not safe: it loses
+         energy on a timescale T1 and loses phase on a timescale T2. Each
+         moment of the circuit takes some time t, so an idle qubit in that
+         moment gets amplitude damping with probability 1 - exp(-t/T1) and
+         phase damping with 1 - exp(-t/T2). The knobs here are the ratios
+         t_over_t1 = t/T1 and t_over_t2 = t/T2, because only the ratio of
+         moment duration to coherence time matters.
+
+         This is why the function walks the circuit moment by moment rather
+         than gate by gate. Walking the gates charges nothing for waiting,
+         so two circuits with the same gate count score the same however
+         deep they are, and a pass that only cuts depth cannot be measured.
+
+      3. Readout error. A bit flip on each qubit at the end, with
+         probability 1 - (readout fidelity), applied before the energy is
+         taken. That is what imperfect measurement does to a Z-basis
+         expectation value.
+
+    With t_over_t1, t_over_t2 and readout_error all left at 0, no idle or
+    readout channel is added at all and the result is the gate-only model
+    this project started with.
     """
     p_one_qubit = p_two_qubit / 10.0
-    noisy_ops = []
-    for op in circuit.all_operations():
-        noisy_ops.append(op)
-        if len(op.qubits) == 2:
-            noisy_ops.append(cirq.depolarize(p_two_qubit, n_qubits=2).on(*op.qubits))
-        else:
-            noisy_ops.append(cirq.depolarize(p_one_qubit).on(*op.qubits))
-    return cirq.Circuit(noisy_ops)
+    if qubits is None:
+        qubits = sorted(circuit.all_qubits())
+
+    gamma_amp = 1.0 - np.exp(-t_over_t1) if t_over_t1 > 0 else 0.0
+    gamma_phase = 1.0 - np.exp(-t_over_t2) if t_over_t2 > 0 else 0.0
+
+    noisy = cirq.Circuit()
+    for moment in circuit:
+        busy = set()
+        for op in moment.operations:
+            busy.update(op.qubits)
+        ops = list(moment.operations)
+        for op in moment.operations:
+            if len(op.qubits) == 2:
+                ops.append(cirq.depolarize(p_two_qubit, n_qubits=2).on(*op.qubits))
+            else:
+                ops.append(cirq.depolarize(p_one_qubit).on(*op.qubits))
+        for q in qubits:
+            if q in busy:
+                continue
+            if gamma_amp > 0:
+                ops.append(cirq.amplitude_damp(gamma_amp).on(q))
+            if gamma_phase > 0:
+                ops.append(cirq.phase_damp(gamma_phase).on(q))
+        noisy.append(ops, strategy=cirq.InsertStrategy.NEW_THEN_INLINE)
+
+    if readout_error > 0:
+        noisy.append([cirq.bit_flip(readout_error).on(q) for q in qubits],
+                     strategy=cirq.InsertStrategy.NEW_THEN_INLINE)
+    return noisy
 
 
-def noisy_energy(circuit, p_two_qubit, qubits, h_matrix):
+def noisy_energy(circuit, p_two_qubit, qubits, h_matrix,
+                 t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0):
     """Energy from a density matrix simulation with noise."""
-    noisy_circuit = add_noise(circuit, p_two_qubit)
+    noisy_circuit = add_noise(circuit, p_two_qubit, qubits=qubits,
+                              t_over_t1=t_over_t1, t_over_t2=t_over_t2,
+                              readout_error=readout_error)
     simulator = cirq.DensityMatrixSimulator()
     result = simulator.simulate(noisy_circuit, qubit_order=qubits)
     rho = result.final_density_matrix
@@ -204,6 +256,79 @@ def main(bond_length=0.74):
         for i, p in enumerate(noise_levels):
             f.write(f"{p}," + ",".join(str(errors[name][i]) for name in circuits) + "\n")
     print("Saved numbers to results.csv")
+
+    # 6. the same sweep again, but charging for idle time and readout
+    #
+    # The sweep above charges only for gates, so "sort + cancel" and
+    # "tree sort + cancel" have the same 40 two-qubit gates and therefore
+    # the same energy error, whatever their depth. The tree ladder was
+    # built to cut depth (40 -> 32), so the gate-only model cannot see the
+    # one thing it does. Charging idle qubits per moment makes depth cost
+    # something, which is what this second sweep measures.
+    #
+    # The numbers below are ratios, not device data: t/T1 = t/T2 = 0.002
+    # says one moment of circuit time costs a fifth of a percent of the
+    # coherence time, and 0.99 readout fidelity is a plausible round number.
+    # Nothing here is measured from hardware.
+    depth_circuits = {
+        "baseline": baseline,
+        "sort + cancel": optimized,
+        "tree sort + cancel": tree_optimized,
+        "tree best order": tree_best,
+        "ours + Cirq CZ": ours_then_cirq,
+    }
+    T_OVER_T1 = 0.002
+    T_OVER_T2 = 0.002
+    READOUT_ERROR = 0.01
+    idle_errors = {name: [] for name in depth_circuits}
+    for p in noise_levels:
+        for name, circuit in depth_circuits.items():
+            energy = noisy_energy(circuit, p, qubits, h_matrix,
+                                  t_over_t1=T_OVER_T1, t_over_t2=T_OVER_T2,
+                                  readout_error=READOUT_ERROR)
+            idle_errors[name].append(energy - exact_energy)
+
+    print(f"\nEnergy error (Hartree) with idle and readout error as well "
+          f"(t/T1 = t/T2 = {T_OVER_T1}, readout fidelity {1 - READOUT_ERROR})")
+    print(f"{'version':<22}{'two-qubit':>10}{'2q depth':>10}"
+          + "".join(f"{p:>12.4f}" for p in noise_levels))
+    for name, circuit in depth_circuits.items():
+        row = (f"{name:<22}{count_two_qubit_gates(circuit):>10}"
+               f"{two_qubit_depth(circuit):>10}")
+        row += "".join(f"{e:>12.5f}" for e in idle_errors[name])
+        print(row)
+
+    gap = [t - s for s, t in zip(idle_errors["sort + cancel"],
+                                 idle_errors["tree sort + cancel"])]
+    print("\nsort + cancel vs tree sort + cancel: same 40 two-qubit gates, "
+          "depth 40 vs 32.")
+    print(f"  gate-only model:      difference is 0.00000 Hartree at every "
+          f"noise level, by construction")
+    print(f"  with idle + readout:  difference ranges "
+          f"{min(gap):+.5f} to {max(gap):+.5f} Hartree")
+
+    plt.figure(figsize=(7, 4.5))
+    for name in depth_circuits:
+        n2 = count_two_qubit_gates(depth_circuits[name])
+        d2 = two_qubit_depth(depth_circuits[name])
+        plt.plot(noise_levels, idle_errors[name], marker="o",
+                 label=f"{name} ({n2} gates, depth {d2})")
+    plt.axhline(CHEMICAL_ACCURACY, color="gray", linestyle="--",
+                label="chemical accuracy")
+    plt.xlabel("two-qubit gate error probability")
+    plt.ylabel("energy error (Hartree)")
+    plt.title(f"H2 with idle and readout error (t/T1 = {T_OVER_T1})")
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig("results_idle.png", dpi=150)
+    print("Saved plot to results_idle.png")
+
+    with open("results_idle.csv", "w") as f:
+        f.write("p_two_qubit," + ",".join(depth_circuits) + "\n")
+        for i, p in enumerate(noise_levels):
+            f.write(f"{p}," + ",".join(str(idle_errors[name][i])
+                                       for name in depth_circuits) + "\n")
+    print("Saved numbers to results_idle.csv")
 
 
 if __name__ == "__main__":
