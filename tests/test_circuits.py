@@ -22,7 +22,7 @@ from h2_setup import get_h2, hamiltonian_matrix, exact_ground_energy_two_electro
 from circuits import (get_excitation_terms, pauli_rotation, build_circuit,
                       optimize, cancel_inverse_gates, count_two_qubit_gates,
                       two_qubit_depth, to_native_cz)
-from run_experiment import find_best_theta, add_noise
+from run_experiment import find_best_theta, add_noise, noisy_energy
 
 QUBITS = cirq.LineQubit.range(4)
 
@@ -290,7 +290,7 @@ def test_depth_changes_the_energy_only_when_idling_costs():
     score the same; once idling costs something they do not.
     """
     a, b = QUBITS[0], QUBITS[1]
-    # same two X gates on a, but one circuit spreads them over more moments
+    # one X on a and one on b, together or one after the other
     shallow = cirq.Circuit([cirq.Moment([cirq.X(a), cirq.X(b)])])
     deep = cirq.Circuit([cirq.Moment([cirq.X(a)]), cirq.Moment([cirq.X(b)])])
 
@@ -341,3 +341,17 @@ def test_short_moments_cost_less_idle_time():
     assert np.isclose(coherence(fast, 1.0), 0.5 * np.exp(-0.1))
     assert np.isclose(coherence(fast, 0.2), 0.5 * np.exp(-0.02))
     assert np.isclose(coherence(slow, 0.2), 0.5 * np.exp(-0.1))
+
+
+def test_equal_gate_counts_do_not_mean_equal_energy():
+    """sort + cancel and its tree version both have 40 two-qubit gates, but
+    errors spread through them differently, so they do not score the same
+    even when only gates are charged. The README once said they did."""
+    h_qubit, _ = get_h2(0.74)
+    h_matrix = hamiltonian_matrix(h_qubit)
+    terms = get_excitation_terms()
+    theta, _ = find_best_theta(terms, QUBITS, h_matrix)
+    chain, tree = optimize(theta, terms, QUBITS), optimize(theta, terms, QUBITS, shape="tree")
+    assert count_two_qubit_gates(chain) == count_two_qubit_gates(tree) == 40
+    gap = noisy_energy(tree, 0.002, QUBITS, h_matrix) - noisy_energy(chain, 0.002, QUBITS, h_matrix)
+    assert np.isclose(gap, 0.0036, atol=2e-4)

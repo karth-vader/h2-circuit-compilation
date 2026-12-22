@@ -69,14 +69,14 @@ def find_best_theta(terms, qubits, h_matrix):
 
 def add_noise(circuit, p_two_qubit, qubits=None,
               t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0,
-              one_qubit_time=1.0):
+              one_qubit_time=1.0, one_qubit_error_ratio=0.1, charge_rest=False):
     """Put noise channels into the circuit.
 
     Three kinds, which are the three things a real machine's calibration
     report keeps track of:
 
       1. Gate error. A depolarizing channel after every gate. Two-qubit
-         gates get p_two_qubit, single-qubit gates get 10 times less, since
+         gates get p_two_qubit, single-qubit gates get 10 times less by default, since
          they are much cleaner on real hardware.
 
       2. Idle error. A qubit that is sitting still is not safe: it loses
@@ -89,8 +89,10 @@ def add_noise(circuit, p_two_qubit, qubits=None,
 
          This is why the function walks the circuit moment by moment rather
          than gate by gate. Walking the gates charges nothing for waiting,
-         so two circuits with the same gate count score the same however
-         deep they are, and a pass that only cuts depth cannot be measured.
+         so a pass that cuts depth gets no credit for it. (The T2 a
+         lab would measure follows 1/T2_lab = 1/(2 T1) + 1/(2 T2), with T2
+         the value given here, because amplitude damping removes phase too.
+         The two are equal when T1 = T2.)
 
       3. Readout error. A bit flip on each qubit at the end, with
          probability 1 - (readout fidelity), applied before the energy is
@@ -105,8 +107,13 @@ def add_noise(circuit, p_two_qubit, qubits=None,
     lasts, as a fraction of a moment holding a two-qubit gate. The default
     of 1 charges both the same. Real single-qubit gates are usually several
     times faster, and idle_sensitivity.py shows that this matters.
+    charge_rest=True also charges a qubit that finishes a short gate inside a
+    long moment for the rest of that moment.
+
+    one_qubit_error_ratio is the single-qubit gate error as a fraction of
+    the two-qubit one. compiled_comparison.py varies it.
     """
-    p_one_qubit = p_two_qubit / 10.0
+    p_one_qubit = p_two_qubit * one_qubit_error_ratio
     if qubits is None:
         qubits = sorted(circuit.all_qubits())
 
@@ -132,6 +139,12 @@ def add_noise(circuit, p_two_qubit, qubits=None,
                 ops.append(cirq.amplitude_damp(gamma_amp).on(q))
             if gamma_phase > 0:
                 ops.append(cirq.phase_damp(gamma_phase).on(q))
+        if charge_rest and slow and one_qubit_time < 1:
+            rest = 1.0 - one_qubit_time
+            for op in moment.operations:
+                if len(op.qubits) == 1:
+                    ops.append(cirq.amplitude_damp(1.0 - np.exp(-t_over_t1 * rest)).on(*op.qubits))
+                    ops.append(cirq.phase_damp(1.0 - np.exp(-t_over_t2 * rest)).on(*op.qubits))
         noisy.append(ops, strategy=cirq.InsertStrategy.NEW_THEN_INLINE)
 
     if readout_error > 0:
@@ -142,12 +155,14 @@ def add_noise(circuit, p_two_qubit, qubits=None,
 
 def noisy_energy(circuit, p_two_qubit, qubits, h_matrix,
                  t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0,
-                 one_qubit_time=1.0):
+                 one_qubit_time=1.0, one_qubit_error_ratio=0.1, charge_rest=False):
     """Energy from a density matrix simulation with noise."""
     noisy_circuit = add_noise(circuit, p_two_qubit, qubits=qubits,
                               t_over_t1=t_over_t1, t_over_t2=t_over_t2,
                               readout_error=readout_error,
-                              one_qubit_time=one_qubit_time)
+                              one_qubit_time=one_qubit_time,
+                              one_qubit_error_ratio=one_qubit_error_ratio,
+                              charge_rest=charge_rest)
     simulator = cirq.DensityMatrixSimulator()
     result = simulator.simulate(noisy_circuit, qubit_order=qubits)
     rho = result.final_density_matrix
@@ -269,10 +284,9 @@ def main(bond_length=0.74):
     # 6. the same sweep again, but charging for idle time and readout
     #
     # The sweep above charges only for gates, so "sort + cancel" and
-    # "tree sort + cancel" have the same 40 two-qubit gates and therefore
-    # the same energy error, whatever their depth. The tree ladder was
-    # built to cut depth (40 -> 32), so the gate-only model cannot see the
-    # one thing it does. Charging idle qubits per moment makes depth cost
+    # "tree sort + cancel" (40 two-qubit gates each) are compared on how
+    # errors spread through them and nothing else. The tree ladder was
+    # built to cut depth (40 -> 32), and it gets no credit for that. Charging idle qubits per moment makes depth cost
     # something, which is what this second sweep measures.
     #
     # The numbers below are ratios, not device data: t/T1 = t/T2 = 0.002
@@ -311,8 +325,10 @@ def main(bond_length=0.74):
                                  idle_errors["tree sort + cancel"])]
     print("\nsort + cancel vs tree sort + cancel: same 40 two-qubit gates, "
           "depth 40 vs 32.")
-    print(f"  gate-only model:      difference is 0.00000 Hartree at every "
-          f"noise level, by construction")
+    gate_only = [noisy_energy(tree_optimized, p, qubits, h_matrix)
+                 - noisy_energy(optimized, p, qubits, h_matrix) for p in noise_levels]
+    print(f"  gate-only model:      difference ranges "
+          f"{min(gate_only):+.5f} to {max(gate_only):+.5f} Hartree")
     print(f"  with idle + readout:  difference ranges "
           f"{min(gap):+.5f} to {max(gap):+.5f} Hartree")
 

@@ -67,7 +67,7 @@ Cirq's optimizer on its own actually does slightly worse, because it adds single
 
 ### Charging for idle time, and what it did to the ranking
 
-The table above charges for gates and nothing else. That has a hole in it: a qubit that is waiting is treated as safe, so depth is free. The tree ladder was built to cut depth (40 to 32) at the same gate count, which means the gate-only model cannot see the one thing it does. Its energy error was identical to `sort + cancel` at every noise level, by construction, which is why it had no row in the energy table.
+The table above charges for gates and nothing else. That has a hole in it: a qubit that is waiting is treated as safe, so depth is free. The tree ladder was built to cut depth (40 to 32) at the same gate count, and the gate-only model gives it no credit for that. Under gate errors alone the tree scores about 4% worse than `sort + cancel` (0.0861 against 0.0824 Hartree at p = 0.002), because errors spread through the two layouts differently. An earlier version of this README said the two were identical by construction. I had never computed it, and it was wrong.
 
 So I rewrote the noise model to walk the circuit moment by moment instead of gate by gate, and to charge each qubit for the time it spends doing nothing. The three quantities it now takes are the ones a real machine's calibration report keeps track of: T1, T2 and readout fidelity. An idle qubit gets amplitude damping with probability 1 - exp(-t/T1) and phase damping with 1 - exp(-t/T2) in every moment it sits out, and every qubit gets a bit flip of 1 - (readout fidelity) before the energy is taken. I took that list of quantities from [Conductor Quantum's write-up of automating calibration at LBNL](https://www.conductorquantum.com/blog/conductor-automates-calibration-of), which describes the morning report their software produces: "coherence, crosstalk, readout fidelity, and gate fidelity across the QPU". The values below are plausible round numbers I picked, not theirs and not any machine's.
 
@@ -85,7 +85,7 @@ Energy error (Hartree) with t/T1 = t/T2 = 0.002 and readout fidelity 0.99:
 
 **In this table my pass is worse than doing nothing, at low gate error.** "Idle slots" counts how many times some qubit sits out a moment. Cancelling gates took the circuit from 122 gates to 90, but only from 73 moments to 65, so the freed-up qubit time became waiting instead of disappearing: idle slots went *up*, from 122 to 130. Charging for that is enough to cancel out the benefit of removing 8 two-qubit gates. The version with the fewest two-qubit gates, my pass followed by Cirq's optimizer at 34, has the most idle slots of all at 148, and comes last at the two lower gate errors shown. Gate count and idle exposure are two different things to minimise, and this project had only ever measured the first.
 
-**The tree ladder is the only version that cuts both**, 40 gates and 57 moments and 98 idle slots, and it wins at every noise level by 0.012 to 0.023 Hartree over my pass. That difference was exactly zero under the gate-only model.
+**The tree ladder has the fewest idle slots**, 98, along with 40 gates and 57 moments, and in this table it beats my pass at every noise level, by 0.012 to 0.023 Hartree.
 
 ### Which of this survives
 
@@ -98,7 +98,25 @@ Energy error (Hartree) with t/T1 = t/T2 = 0.002 and readout fidelity 0.99:
 | one tenth | 0 of 12 | 7 of 12 | 5 of 12 |
 
 - **"My pass is worse than doing nothing" does not survive.** My pass has more idle slots in total (130 against 122), but fewer during the slow two-qubit moments (69 against 73), and those are the ones that cost time.
-- **There is no single best circuit, and that does survive.** When waiting is expensive compared with gate errors, the shallow tree ladder wins. When gate errors dominate, the 34-gate version wins. Counting gates alone cannot show that.
+- **Which circuit is best changes with the settings.** But this table compares CNOT circuits with one CZ circuit, and leaves out the tree ladder compiled to CZ, so it cannot say which is best. The next section can.
+
+### Every version compiled the same way
+
+`compiled_comparison.py` puts all four versions through Cirq's CZ optimizer, moves every gate as early as it can go, and charges each qubit for all of its waiting. It then varies the three things I had picked by hand: the idle cost, the length of a single-qubit gate (a tenth or a fifth of a two-qubit one), and how noisy single-qubit gates are (0.1, 0.2, 0.3 or 1.0 of the two-qubit error).
+
+| Version, compiled to CZ | CZ gates | Two-qubit depth | Waits during two-qubit moments | Best in |
+|---|---|---|---|---|
+| Original | 46 | 46 | 80 | 0 of 96 |
+| My pass | 34 | 34 | 64 | 56 of 96 |
+| Tree ladder + my pass | 36 | 30 | 37 | 40 of 96 |
+| Tree ladder + best order | 34 | 31 | 47 | 0 of 96 |
+
+- **With gate errors only, the 34-gate version of my pass always wins.** Once waiting is charged, a version with two more gates and about a quarter less waiting time (26% to 28%) wins whenever waiting is costly enough compared with gate errors.
+- **The switch happens at every single-qubit error I tried**, but not at the same place. The 36-gate version wins 14 of 24 settings when single-qubit gates are ten times cleaner than two-qubit ones, and 4 of 24 when they are equally noisy, because it has more single-qubit gates.
+- **Two circuits with 34 gates are not equal either.** Gate count alone does not settle which circuit to run.
+- **It depends on T2 as well.** The table sets T2 equal to T1. In a smaller sweep of 12 settings each, with single-qubit gates a tenth as long and a tenth as noisy, the 36-gate version wins 11 at T2 = 0.5 T1, 7 at T2 = T1, 3 at T2 = 1.5 T1 and none at the limit of T2 = 2 T1, where idle qubits lose energy but have no extra dephasing.
+- **"Best" means best of these four.** I did not search for the best circuit, and other term orders can beat them.
+- The counts depend on which settings are in the grid, so they are not odds of anything. What they show is that both answers occur.
 
 None of this overturns the gate-count table, which is a statement about gates and is still right. It means the energy numbers answer a narrower question than I thought they did.
 
@@ -115,7 +133,8 @@ The point is fewer gates without changing what the circuit does, so most of the 
 - the matrix energy matches PySCF's exact answer
 - the circuit reaches the exact energy and never goes below it
 - the noise model reduces to the old gate-only one when T1 and T2 are infinite and readout fidelity is 1
-- an idle qubit in a superposition loses something, and two circuits with the same gates but different depth score the same under the gate-only model and differently once idling costs
+- an idle qubit in a superposition loses something, and an idle moment costs nothing under the gate-only model and something once idling is charged
+- two circuits with the same number of two-qubit gates do not have to score the same
 
 The tests run automatically on GitHub every time I push.
 
@@ -156,8 +175,9 @@ Then run:
 
 | Command | Time | What you get |
 |---|---|---|
-| `pytest` | ~10 s | 83 tests, all should pass |
+| `pytest` | ~10 s | 89 tests, all should pass |
 | `python run_experiment.py` | ~1.5 min | prints the gate-count table and the noise table, and saves `results.png` (the plot at the top) and `results.csv` (the raw numbers) |
+| `python compiled_comparison.py` | ~1.5 min | compares all versions compiled to CZ, and saves `results_compiled.csv` and `results_compiled_t2.csv` |
 | `python ml_error_mitigation.py` | ~1 min | prints the ML correction vs zero-noise extrapolation errors |
 | `python qm_foundations.py` | ~1 s | prints the commutator check and the basis-size convergence table |
 
@@ -178,6 +198,7 @@ This is a small project built around those ideas, not a reproduction of either p
 | `circuits.py` | builds the circuit, my pass, the tree ladder, CZ compiling |
 | `run_experiment.py` | finds the best angle, counts gates, runs the noise sweep, makes the plot |
 | `idle_sensitivity.py` | checks which idle-time conclusions survive other noise settings and gate times |
+| `compiled_comparison.py` | compares all versions compiled to CZ, over 96 noise settings |
 | `qm_foundations.py` | spin matrices, commutators, variational convergence (CHEM 550) |
 | `ml_error_mitigation.py` | the ML correction vs zero-noise extrapolation (CHEM 541) |
 | `tests/` | the checks |
