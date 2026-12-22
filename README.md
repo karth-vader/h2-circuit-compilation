@@ -81,11 +81,24 @@ Energy error (Hartree) with t/T1 = t/T2 = 0.002 and readout fidelity 0.99:
 | Tree ladder + best order | 36 | 32 | 57 | 110 | 0.1756 | 0.2244 | 0.2853 |
 | My pass, then Cirq's CZ optimizer | 34 | 34 | 69 | 148 | 0.1802 | 0.2279 | 0.2874 |
 
-Two things fell out of this, and the first one is not what I expected.
+**Correction, December 2026.** This table counts every moment as equally long. Single-qubit gates are usually several times faster than two-qubit ones, and once that is allowed for, the first finding below goes away. See [Which of this survives](#which-of-this-survives).
 
-**My pass is worse than doing nothing, at low gate error.** "Idle slots" counts how many times some qubit sits out a moment. Cancelling gates took the circuit from 122 gates to 90, but only from 73 moments to 65, so the freed-up qubit time became waiting instead of disappearing: idle slots went *up*, from 122 to 130. Charging for that is enough to cancel out the benefit of removing 8 two-qubit gates. The version with the fewest two-qubit gates, my pass followed by Cirq's optimizer at 34, has the most idle slots of all at 148, and comes last. Gate count and idle exposure are two different things to minimise, and this project had only ever measured the first.
+**In this table my pass is worse than doing nothing, at low gate error.** "Idle slots" counts how many times some qubit sits out a moment. Cancelling gates took the circuit from 122 gates to 90, but only from 73 moments to 65, so the freed-up qubit time became waiting instead of disappearing: idle slots went *up*, from 122 to 130. Charging for that is enough to cancel out the benefit of removing 8 two-qubit gates. The version with the fewest two-qubit gates, my pass followed by Cirq's optimizer at 34, has the most idle slots of all at 148, and comes last at the two lower gate errors shown. Gate count and idle exposure are two different things to minimise, and this project had only ever measured the first.
 
 **The tree ladder is the only version that cuts both**, 40 gates and 57 moments and 98 idle slots, and it wins at every noise level by 0.012 to 0.023 Hartree over my pass. That difference was exactly zero under the gate-only model.
+
+### Which of this survives
+
+`idle_sensitivity.py` repeats the comparison over 12 combinations of idle cost (t/T from 0.0005 to 0.004) and gate error (0.0005 to 0.004), for three lengths of a moment that holds only single-qubit gates.
+
+| Length of a single-qubit moment | Settings where my pass is worse than the original | Tree ladder is best | My pass + Cirq is best |
+|---|---|---|---|
+| same as a two-qubit one | 5 of 12 | 9 of 12 | 3 of 12 |
+| one fifth | 0 of 12 | 7 of 12 | 5 of 12 |
+| one tenth | 0 of 12 | 7 of 12 | 5 of 12 |
+
+- **"My pass is worse than doing nothing" does not survive.** My pass has more idle slots in total (130 against 122), but fewer during the slow two-qubit moments (69 against 73), and those are the ones that cost time.
+- **There is no single best circuit, and that does survive.** When waiting is expensive compared with gate errors, the shallow tree ladder wins. When gate errors dominate, the 34-gate version wins. Counting gates alone cannot show that.
 
 None of this overturns the gate-count table, which is a statement about gates and is still right. It means the energy numbers answer a narrower question than I thought they did.
 
@@ -112,7 +125,7 @@ One bug I found along the way: two different angles give the same noiseless ener
 
 - Only H2, at one bond length, in a minimal basis. LiH would be the next step.
 - This is a density matrix simulation of 4 qubits on a laptop. I have no device access, so nothing here is a hardware result, including the run that uses T1, T2 and readout fidelity as knobs.
-- The idle model charges every idle qubit the same amount in every moment, and assumes every moment takes the same time. On a real machine a two-qubit gate takes much longer than a single-qubit one, and T1 differs from qubit to qubit.
+- The main idle table assumes every moment takes the same time, which changes one conclusion (see above). T1 and T2 are the same for every qubit here, and on a real machine they are not.
 - The t/T1, t/T2 and readout fidelity values are plausible round numbers I chose, not measurements. The error curve shows how the versions compare under that model, not what any machine would give.
 - Crosstalk and ZZ coupling are left out. A 4-qubit toy with no device topology has nothing honest to say about them.
 - Cirq's optimizer is a stand-in, not Infleqtion's actual compiler (Superstaq).
@@ -123,7 +136,7 @@ One bug I found along the way: two different angles give the same noiseless ener
 ## Next things I'd try
 
 - LiH
-- gate times that differ by gate, and a different T1 per qubit, instead of one cost for every idle moment
+- a different T1 and T2 for each qubit
 - a small neural network for the error correction, from CHEM 541
 - choosing the angle with noise turned on
 
@@ -164,6 +177,7 @@ This is a small project built around those ideas, not a reproduction of either p
 | `h2_setup.py` | builds the H2 Hamiltonian and the exact energy |
 | `circuits.py` | builds the circuit, my pass, the tree ladder, CZ compiling |
 | `run_experiment.py` | finds the best angle, counts gates, runs the noise sweep, makes the plot |
+| `idle_sensitivity.py` | checks which idle-time conclusions survive other noise settings and gate times |
 | `qm_foundations.py` | spin matrices, commutators, variational convergence (CHEM 550) |
 | `ml_error_mitigation.py` | the ML correction vs zero-noise extrapolation (CHEM 541) |
 | `tests/` | the checks |

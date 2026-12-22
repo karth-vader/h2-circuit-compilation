@@ -68,7 +68,8 @@ def find_best_theta(terms, qubits, h_matrix):
 
 
 def add_noise(circuit, p_two_qubit, qubits=None,
-              t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0):
+              t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0,
+              one_qubit_time=1.0):
     """Put noise channels into the circuit.
 
     Three kinds, which are the three things a real machine's calibration
@@ -99,16 +100,22 @@ def add_noise(circuit, p_two_qubit, qubits=None,
     With t_over_t1, t_over_t2 and readout_error all left at 0, no idle or
     readout channel is added at all and the result is the gate-only model
     this project started with.
+
+    one_qubit_time is how long a moment holding only single-qubit gates
+    lasts, as a fraction of a moment holding a two-qubit gate. The default
+    of 1 charges both the same. Real single-qubit gates are usually several
+    times faster, and idle_sensitivity.py shows that this matters.
     """
     p_one_qubit = p_two_qubit / 10.0
     if qubits is None:
         qubits = sorted(circuit.all_qubits())
 
-    gamma_amp = 1.0 - np.exp(-t_over_t1) if t_over_t1 > 0 else 0.0
-    gamma_phase = 1.0 - np.exp(-t_over_t2) if t_over_t2 > 0 else 0.0
-
     noisy = cirq.Circuit()
     for moment in circuit:
+        slow = any(len(op.qubits) == 2 for op in moment.operations)
+        time = 1.0 if slow else one_qubit_time
+        gamma_amp = 1.0 - np.exp(-t_over_t1 * time)
+        gamma_phase = 1.0 - np.exp(-t_over_t2 * time)
         busy = set()
         for op in moment.operations:
             busy.update(op.qubits)
@@ -134,11 +141,13 @@ def add_noise(circuit, p_two_qubit, qubits=None,
 
 
 def noisy_energy(circuit, p_two_qubit, qubits, h_matrix,
-                 t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0):
+                 t_over_t1=0.0, t_over_t2=0.0, readout_error=0.0,
+                 one_qubit_time=1.0):
     """Energy from a density matrix simulation with noise."""
     noisy_circuit = add_noise(circuit, p_two_qubit, qubits=qubits,
                               t_over_t1=t_over_t1, t_over_t2=t_over_t2,
-                              readout_error=readout_error)
+                              readout_error=readout_error,
+                              one_qubit_time=one_qubit_time)
     simulator = cirq.DensityMatrixSimulator()
     result = simulator.simulate(noisy_circuit, qubit_order=qubits)
     rho = result.final_density_matrix

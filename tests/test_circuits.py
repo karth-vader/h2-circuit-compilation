@@ -320,3 +320,24 @@ def test_readout_error_is_applied_at_the_end():
     # |0> has <Z> = 1; a 10% bit flip should pull it to 1 - 2*0.1 = 0.8
     assert np.isclose(np.real(np.trace(clean @ z)), 1.0, atol=1e-6)
     assert np.isclose(np.real(np.trace(flipped @ z)), 0.8, atol=1e-6)
+
+
+def test_short_moments_cost_less_idle_time():
+    """A waiting qubit pays for the length of the moment it waits through."""
+    a, b, c = cirq.LineQubit.range(3)
+    start = cirq.Circuit(cirq.H(c))
+    fast = start + cirq.Circuit(cirq.Moment(cirq.X(a)))
+    slow = start + cirq.Circuit(cirq.Moment(cirq.CNOT(a, b)))
+    sim = cirq.DensityMatrixSimulator(dtype=np.complex128)
+
+    def coherence(circuit, one_qubit_time):
+        noisy = add_noise(circuit, 0.0, qubits=[a, b, c], t_over_t1=0.1, t_over_t2=0.1,
+                          one_qubit_time=one_qubit_time)
+        rho = sim.simulate(noisy, qubit_order=[a, b, c]).final_density_matrix
+        reduced = cirq.partial_trace(rho.reshape([2] * 6), [2])
+        return abs(reduced[0, 1])
+
+    # exp(-t/T1)^(1/2) * exp(-t/T2)^(1/2) on the off-diagonal term, so exp(-0.1 * time) here
+    assert np.isclose(coherence(fast, 1.0), 0.5 * np.exp(-0.1))
+    assert np.isclose(coherence(fast, 0.2), 0.5 * np.exp(-0.02))
+    assert np.isclose(coherence(slow, 0.2), 0.5 * np.exp(-0.1))
