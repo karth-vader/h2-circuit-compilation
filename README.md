@@ -140,6 +140,51 @@ The tests run automatically on GitHub every time I push.
 
 One bug I found along the way: two different angles give the same noiseless energy but behave differently with noise, and the code was picking between them based on rounding. My results changed depending on the computer. I limited the angle search so it always picks the same one, and added a test for it.
 
+## What went wrong
+
+Three, in the order I found them, because each one changed a number I had already written down.
+
+**A result that depended on rounding.** Two different angles give the same noiseless energy and behave
+differently under noise, and the search was picking between them on floating-point luck, so my results
+changed depending on which computer ran them. That one is described above and has a test now.
+
+**A claim I never computed.** An earlier version of this README said the tree ladder and `sort + cancel`
+were identical by construction, since they have the same gate count. They are not, and I had not
+checked. Under gate errors alone the tree is about 4% worse, because errors propagate differently
+through the two layouts. I had reasoned it out and written it as though I had measured it.
+
+**A noise model that made my own pass look good.** Charging only for gates means a waiting qubit is
+treated as safe, so depth is free. That is the model under which cutting 8 two-qubit gates is an
+unambiguous win. Once idle time is charged through T1 and T2, cancelling gates turns freed-up qubit
+time into waiting instead of removing it, idle slots go up from 122 to 130, and at low gate error my
+pass is worse than doing nothing. The version with the fewest two-qubit gates has the most idle
+exposure of all.
+
+Then a fourth thing, which is why `### Which of this survives` exists: that last conclusion turned out
+to need one-qubit moments to take as long as two-qubit ones, which on real hardware they do not. Vary
+that one assumption and the conclusion moves. Exact reproduction would never have caught it, because
+the code was doing exactly what I told it to.
+
+The thread through all four is that the project kept measuring the quantity it was built to improve.
+Gate count was the thing I had a pass for, so gate count was what the noise model charged for.
+
+## What I think comes out of this
+
+The useful part is not the 48 to 34. It is that gate count and idle exposure are two different things
+to minimise, and a compiler pass that is told to reduce one can increase the other without anything in
+the output complaining. On a machine where idling is cheap relative to gates, cutting gates is right.
+On one where it is not, the shallower circuit with more gates wins, and my results show both depending
+on which numbers you put in. I would rather a compiler reported both than picked for me.
+
+Where I would take it: the same measurement on a molecule big enough that the orderings are not
+exhaustively searchable, which is where a real pass has to make a choice. For H2 I tried all 40,320
+orderings and confirmed 40 is the best this method reaches, so there is nothing left to be clever
+about here.
+
+What this is not, and I want to be direct about it: there is no hardcore quantum chemistry on my
+resume, and nothing here ran on hardware. This is a laptop density-matrix simulation of four qubits
+with coherence times I picked. It is real work on a real question, and it is a small one.
+
 ## Limitations
 
 - Only H2, at one bond length, in a minimal basis. LiH would be the next step.
